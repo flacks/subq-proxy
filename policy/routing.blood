@@ -1,0 +1,181 @@
+/// Request routing. Only the selected Savant release is available for generation.
+/// Keep Snap on its own structured decision endpoint.
+namespace policy
+
+priv const SAVANT: str = "subq-savant-1.5"
+priv const SNAP: str = "subq-snap-1.3"
+
+priv fn field(v: std.json.Value, name: str) -> std.json.Value {
+    v.get(name) catch { NotFound {} => .Null }
+}
+
+priv fn reject(message: str) -> std.json.Value { .Str { value: message.clone() } }
+
+priv fn options(v: std.json.Value, responses: bool) -> std.json.Value {
+    if field(v, "model").as_str() != .Some(SAVANT) {
+        return reject("Generation requires subq-savant-1.5")
+    }
+    let stream = field(v, "stream")
+    if !stream.is_null() && !stream.is_bool() { return reject("stream must be a boolean") }
+    let out = std.json.object()
+    out.push("model", .Str { value: SAVANT })
+    out.push("stream", .Bool { value: true })
+    let usage = std.json.object()
+    usage.push("include_usage", .Bool { value: true })
+    out.push("stream_options", usage.finish())
+    let store = field(v, "store")
+    if !store.is_null() && !store.is_bool() { return reject("store must be a boolean") }
+    if responses {
+        if !field(v, "previous_response_id").is_null() || !field(v, "conversation").is_null() {
+            return reject("Conversation storage is unsupported; send full input history")
+        }
+        if field(v, "background").as_bool() == .Some(true) || store.as_bool() == .Some(true) {
+            return reject("Background requests and storage are unsupported on Responses")
+        }
+        for key in ["temperature", "top_p", "parallel_tool_calls", "metadata"] {
+            let value = field(v, key)
+            if !value.is_null() { out.push(key, value) }
+        }
+        // Responses flattens the name and schema next to the format type.
+        // Chat Completions expects those inside response_format.json_schema.
+        let format = field(field(v, "text"), "format")
+        if !format.is_null() {
+            let kind = field(format, "type")
+            let mapped = std.json.object()
+            mapped.push("type", kind)
+            if kind.as_str() == .Some("json_schema") {
+                let schema = std.json.object()
+                match format {
+                    .Object { keys, values } => {
+                        for i in 0..keys.len() {
+                            if keys.get(i) != "type" { schema.push(keys.get(i), values.get(i)) }
+                        }
+                    },
+                    _ => return reject("Unsupported text.format")
+                }
+                mapped.push("json_schema", schema.finish())
+            } else if kind.as_str() != .Some("text") && kind.as_str() != .Some("json_object") {
+                return reject("Unsupported text.format")
+            }
+            out.push("response_format", mapped.finish())
+        }
+        let limit = field(v, "max_output_tokens")
+        if !limit.is_null() { out.push("max_tokens", limit) }
+        let effort = field(field(v, "reasoning"), "effort")
+        if !effort.is_null() { out.push("reasoning_effort", effort) }
+    } else {
+        let n = field(v, "n")
+        if !n.is_null() && n.as_u64() != .Some(1u64) { return reject("Only n=1 is supported") }
+        let limit = field(v, "max_completion_tokens")
+        if !limit.is_null() {
+            if !field(v, "max_tokens").is_null() { return reject("Specify only one token limit") }
+            out.push("max_tokens", limit)
+        }
+    }
+    out.push("store", .Bool { value: store.as_bool() == .Some(true) })
+    out.finish()
+}
+
+priv fn decision(v: std.json.Value) -> std.json.Value {
+    let model = field(v, "model")
+    let out = std.json.object()
+    if model.is_null() || model.as_str() == .Some("subq-snap-preview") {
+        out.push("model", .Str { value: SNAP })
+    } else if model.as_str() == .Some(SNAP) || model.as_str() == .Some("subq-snap-latest") {
+        out.push("model", model)
+    } else {
+        return reject("Decisions require subq-snap-1.3 or subq-snap-latest")
+    }
+    let state = field(v, "state")
+    if !(state.is_str() || state.is_object() || state.is_array()) {
+        return reject("state must be text, an object or an array")
+    }
+    let questions = field(v, "questions")
+    if !questions.is_object() || questions.len() == 0 {
+        return reject("questions must be a nonempty object")
+    }
+    match questions {
+        .Object { keys, values } => {
+            for i in 0..keys.len() {
+                let name = keys.get(i)
+                if name.len() == 0 || name.char_count() > 100 {
+                    return reject("Question names must contain 1–100 characters")
+                }
+                let q = values.get(i)
+                let instructions = field(q, "instructions")
+                if !instructions.is_str() || instructions.len() == 0 {
+                    return reject("Expected nonempty instructions")
+                }
+                let kind = field(q, "type").as_str()
+                let c = field(q, "criteria")
+                if kind == .Some("noul") && (c.is_null() || c.is_object()) { continue }
+                if kind == .Some("choice") && c.is_object() && c.len() >= 2 && c.len() <= 255 { continue }
+                if kind == .Some("score") && c.is_array() && c.len() >= 2 && c.len() <= 10 { continue }
+                return reject("Each question needs type noul, choice (2–255 options), or score (2–10 levels)")
+            }
+        },
+        _ => return reject("Invalid questions")
+    }
+    out.finish()
+}
+
+/// Return the single usable Chat model with its upstream metadata, or an empty
+/// list if this account cannot see Savant. Never advertise a model optimistically.
+priv fn catalog(v: std.json.Value) -> std.json.Value {
+    let data = field(v, "data")
+    if !data.is_array() { return reject("Invalid model list") }
+    let out = std.json.object()
+    out.push("object", .Str { value: "list" })
+    let models = std.buf.new<std.json.Value>()
+    match data {
+        .List { items } => {
+            for i in 0..items.len() {
+                if field(items.get(i), "id").as_str() == .Some(SAVANT) {
+                    models.push(items.get(i).clone())
+                    break
+                }
+            }
+        },
+        _ => return reject("Invalid model list")
+    }
+    out.push("data", .List { items: models })
+    out.finish()
+}
+
+/// Input is metadata serialized by the host. A string is a client-facing
+/// validation error, an object supplies the fields to send, zero signals failure.
+@export("subq_apply")
+pub fn apply(kind: u32, input: [u8], mut output: [u8]) -> u64 {
+    let v = std.json.Value.parse_bytes(input) catch { std.json.Bad { .. } => return 0 }
+    let result = match kind {
+        1 => options(v, false),
+        2 => options(v, true),
+        3 => decision(v),
+        4 => catalog(v),
+        _ => return 0
+    }
+    let encoded = result.encode()
+    let _ = std.slice.copy_bytes(mut output, encoded)
+    encoded.len()
+}
+
+test "a generation request cannot switch to Snap" {
+    let denied = std.json.Value.parse("{\"model\":\"subq-snap-1.3\"}")?
+    assert options(denied, true).is_str()
+    let allowed = std.json.Value.parse("{\"model\":\"subq-savant-1.5\"}")?
+    assert field(options(allowed, false), "stream").as_bool() == .Some(true)
+}
+
+test "the catalog does not invent access" {
+    let input = std.json.Value.parse("{\"data\":[{\"id\":\"subq-savant-latest\"}]}")?
+    let models = field(catalog(input), "data")
+    assert models.is_array() && models.len() == 0
+    assert catalog(.Null).is_str()
+}
+
+test "the C boundary reports the required buffer length without partial success" {
+    let tiny: [u8; 2] = [0; 2]
+    assert apply(4, "{\"data\":[]}", mut tiny) > tiny.len()
+    assert apply(1, "{", mut tiny) == 0
+    assert apply(0, "{}", mut tiny) == 0
+}

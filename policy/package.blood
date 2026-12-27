@@ -1,0 +1,4 @@
+Package {
+    name: "policy"
+    ffi: Ffi { symbols: ["subq_*"] }
+}

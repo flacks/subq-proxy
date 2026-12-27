@@ -1,0 +1,26 @@
+model = "subq-savant-1.5"
+model_provider = "subq-savant"
+model_catalog_json = "/absolute/path/to/subq-savant.json"
+model_reasoning_effort = "low"
+plan_mode_reasoning_effort = "low"
+model_reasoning_summary = "none"
+service_tier = "default"
+web_search = "disabled"
+
+[model_providers.subq-savant]
+name = "SubQ Savant via gateway"
+base_url = "http://127.0.0.1:18081/v1"
+wire_api = "responses"
+supports_websockets = false
+request_max_retries = 4
+stream_max_retries = 2
+
+[model_providers.subq-savant.capabilities]
+external_web_access = false
+remote_compaction = "unsupported"
+
+[model_providers.subq-savant.auth]
+command = "cat"
+args = ["/absolute/path/to/gateway-key"]
+timeout_ms = 5000
+refresh_interval_ms = 300000

@@ -1,0 +1,48 @@
+{
+  "models": [
+    {
+      "slug": "subq-savant-1.5",
+      "display_name": "SubQ Savant 1.5",
+      "description": "SubQ Savant through the gateway. Text input and output, 4M-token context.",
+      "default_reasoning_level": "low",
+      "supported_reasoning_levels": [
+        {
+          "effort": "low",
+          "description": "Lowest available reasoning effort"
+        },
+        {
+          "effort": "high",
+          "description": "More thorough reasoning"
+        },
+        {
+          "effort": "max",
+          "description": "Highest available reasoning effort"
+        }
+      ],
+      "shell_type": "unified_exec",
+      "visibility": "list",
+      "supported_in_api": true,
+      "priority": 0,
+      "base_instructions": "You are Codex, a coding agent. Help the user with their task, follow workspace instructions, and verify changes before reporting results.",
+      "include_skills_usage_instructions": true,
+      "include_plugin_usage_instructions": true,
+      "default_reasoning_summary": "none",
+      "support_verbosity": false,
+      "apply_patch_tool_type": "freeform",
+      "truncation_policy": {
+        "mode": "tokens",
+        "limit": 10000
+      },
+      "context_window": 4000000,
+      "max_context_window": 4000000,
+      "effective_context_window_percent": 95,
+      "experimental_supported_tools": [],
+      "input_modalities": [
+        "text"
+      ],
+      "supports_search_tool": false,
+      "node_repl_disabled": true,
+      "multi_agent_version": "disabled"
+    }
+  ]
+}

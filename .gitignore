@@ -1,0 +1,8 @@
+/target/
+/build/
+.blood/
+.env
+.env.*
+*.key
+*.pem
+__pycache__/
