@@ -20,7 +20,7 @@ and returns an empty catalog when the upstream list omits Savant 1.5.
 
 The tested build target is x86-64 Linux. Supply a Rust toolchain with edition
 2024 support and the [Blood compiler](https://github.com/anomalyco/blood)
-(tested with 0.0.24) on `PATH`.
+(tested with 0.0.28) on `PATH`.
 
 ```sh
 cargo build --locked --release
